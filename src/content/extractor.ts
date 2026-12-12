@@ -135,11 +135,19 @@ export function extractPageOutline(): PageOutline {
   const totalCharEstimate = cleanText(container.textContent || '').length;
   const lastUpdated = findLastUpdated(container);
 
+  const cleanTitle = (raw: string): string =>
+    cleanText(raw)
+      .replace(
+        /\s*(?:terakhir\s+(?:disunting|diperbarui|diubah)\s+pada|last\s+updated(?:\s+on)?)\s*:?\s*.+$/i,
+        '',
+      )
+      .trim();
+
   const h1El = container.querySelector('h1');
   const pageTitle =
-    cleanText(h1El?.textContent || '') ||
-    cleanText(document.querySelector('h1')?.textContent || '') ||
-    cleanText(document.title) ||
+    cleanTitle(h1El?.textContent || '') ||
+    cleanTitle(document.querySelector('h1')?.textContent || '') ||
+    cleanTitle(document.title) ||
     'Untitled Document';
 
   const headingEls = Array.from(
@@ -311,6 +319,10 @@ export function extractSelectedHtml(
       '[aria-label="Breadcrumbs"]',
       'button.clean-btn',
       '.copy-code-button',
+      '.source-toolbox',
+      '.copy-button',
+      '.copy-toast',
+      'img[alt="copy icon"]',
       '.hash-link',
       '.headerlink',
     ];
@@ -321,7 +333,14 @@ export function extractSelectedHtml(
 
     root.querySelectorAll<HTMLElement>('button, a.btn').forEach((btn) => {
       const txt = cleanText(btn.textContent || '').toLowerCase();
-      if (txt === 'daftar isi' || txt === 'copy' || txt === 'salin' || txt === '') {
+      if (
+        txt === 'daftar isi' ||
+        txt === 'copy' ||
+        txt === 'copied' ||
+        txt === 'copied!' ||
+        txt === 'salin' ||
+        txt === ''
+      ) {
         btn.remove();
       }
     });
