@@ -188,21 +188,50 @@ function renderPlainBlocks(nodes: NodeListOf<ChildNode> | Node[], depth = 0): st
   return blocks.join('\n\n');
 }
 
+function extractPlainHeading(el: HTMLElement): string {
+  let anchorHref: string | null = null;
+  const contentNodes: Node[] = [];
+
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const childEl = child as HTMLElement;
+      if (childEl.tagName.toLowerCase() === 'a') {
+        const href = childEl.getAttribute('href')?.trim() || '';
+        const label = (childEl.textContent || '').trim();
+        const isHeadingAnchor =
+          childEl.classList.contains('anchor') ||
+          label === '' ||
+          label === '#' ||
+          label === '¶';
+        if (isHeadingAnchor && href && !href.startsWith('javascript:')) {
+          if (!anchorHref) anchorHref = href;
+          continue;
+        }
+      }
+    }
+    contentNodes.push(child);
+  }
+
+  const text = renderInlineNodes(contentNodes).trim();
+  if (!text) return '';
+  return anchorHref ? `${text} (${anchorHref})` : text;
+}
+
 function renderPlainBlock(el: HTMLElement, depth = 0): string {
   const tag = el.tagName.toLowerCase();
 
   if (tag === 'h1' || tag === 'h2') {
-    const text = renderInlineNodes(el.childNodes).trim();
+    const text = extractPlainHeading(el);
     return text ? `=== ${text} ===` : '';
   }
 
   if (tag === 'h3') {
-    const text = renderInlineNodes(el.childNodes).trim();
+    const text = extractPlainHeading(el);
     return text ? `--- ${text} ---` : '';
   }
 
   if (tag === 'h4' || tag === 'h5' || tag === 'h6') {
-    const text = renderInlineNodes(el.childNodes).trim();
+    const text = extractPlainHeading(el);
     return text ? `[${text}]` : '';
   }
 

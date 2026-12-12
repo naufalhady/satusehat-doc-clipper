@@ -182,6 +182,24 @@ describe('Markdown converter (Obsidian & AI Agent)', () => {
     expect(txt).toContain('  Silakan klik variabel FHIR berwarna merah.');
     expect(txt).not.toContain('|  |');
   });
+
+  it('formats heading anchor links cleanly around the heading title', () => {
+    const headingHtml = `
+      <h3 id="_pemetaan_nilai_familymemberhistory">
+        <a class="anchor" href="https://satusehat.kemkes.go.id/platform/docs/id/interoperability/rawat-inap-new/#_pemetaan_nilai_familymemberhistory"></a>Pemetaan Nilai FamilyMemberHistory
+      </h3>
+    `;
+
+    const md = htmlToMarkdown(headingHtml);
+    expect(md).toBe(
+      '### [Pemetaan Nilai FamilyMemberHistory](https://satusehat.kemkes.go.id/platform/docs/id/interoperability/rawat-inap-new/#_pemetaan_nilai_familymemberhistory)',
+    );
+
+    const txt = htmlToPlainText(headingHtml);
+    expect(txt).toBe(
+      '--- Pemetaan Nilai FamilyMemberHistory (https://satusehat.kemkes.go.id/platform/docs/id/interoperability/rawat-inap-new/#_pemetaan_nilai_familymemberhistory) ---',
+    );
+  });
 });
 
 describe('Plain Text converter (.txt)', () => {

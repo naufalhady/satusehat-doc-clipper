@@ -390,13 +390,45 @@ function renderBlockNodes(nodes: NodeListOf<ChildNode> | Node[], depth = 0): str
   return blocks.join('\n\n');
 }
 
+function renderHeading(el: HTMLElement, level: number): string {
+  let anchorHref: string | null = null;
+  const contentNodes: Node[] = [];
+
+  for (const child of Array.from(el.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const childEl = child as HTMLElement;
+      if (childEl.tagName.toLowerCase() === 'a') {
+        const href = childEl.getAttribute('href')?.trim() || '';
+        const label = (childEl.textContent || '').trim();
+        const isHeadingAnchor =
+          childEl.classList.contains('anchor') ||
+          label === '' ||
+          label === '#' ||
+          label === '¶';
+        if (isHeadingAnchor && href && !href.startsWith('javascript:')) {
+          if (!anchorHref) anchorHref = href;
+          continue;
+        }
+      }
+    }
+    contentNodes.push(child);
+  }
+
+  const text = renderInlineNodes(contentNodes).trim();
+  if (!text) return '';
+
+  const prefix = '#'.repeat(level);
+  if (anchorHref && !text.includes('](')) {
+    return `${prefix} [${text}](${anchorHref})`;
+  }
+  return `${prefix} ${text}`;
+}
+
 function renderBlockNode(el: HTMLElement, depth = 0): string {
   const tag = el.tagName.toLowerCase();
 
   if (/^h[1-6]$/.test(tag)) {
-    const level = Number(tag.slice(1));
-    const text = renderInlineNodes(el.childNodes).trim();
-    return text ? `${'#'.repeat(level)} ${text}` : '';
+    return renderHeading(el, Number(tag.slice(1)));
   }
 
   if (tag === 'p') {
