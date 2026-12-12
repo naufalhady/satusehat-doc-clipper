@@ -73,12 +73,50 @@ function renderInlineNode(node: Node): string {
   return renderInlineNodes(el.childNodes);
 }
 
+function getDirectTableRows(tableEl: HTMLElement): HTMLTableRowElement[] {
+  const rows: HTMLTableRowElement[] = [];
+  for (const child of Array.from(tableEl.children)) {
+    const tag = child.tagName.toLowerCase();
+    if (tag === 'tr') {
+      rows.push(child as HTMLTableRowElement);
+    } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      for (const grand of Array.from(child.children)) {
+        if (grand.tagName.toLowerCase() === 'tr') {
+          rows.push(grand as HTMLTableRowElement);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+function renderPlainTableCell(cell: HTMLElement, depth: number): string {
+  const hasBlocks = Array.from(cell.children).some(
+    (c) => !INLINE_TAGS.has(c.tagName.toLowerCase()),
+  );
+  if (!hasBlocks) {
+    return renderInlineNodes(cell.childNodes).replace(/\s+/g, ' ').trim();
+  }
+  return renderPlainBlocks(cell.childNodes, depth)
+    .replace(/\r?\n+/g, '; ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function renderPlainTable(tableEl: HTMLElement, depth = 0): string {
-  const rows = Array.from(tableEl.querySelectorAll('tr'));
+  const rows = getDirectTableRows(tableEl);
   if (rows.length === 0) return '';
 
+  const captionEl = Array.from(tableEl.children).find(
+    (c) => c.tagName.toLowerCase() === 'caption',
+  ) as HTMLElement | undefined;
+  const captionText = captionEl ? renderInlineNodes(captionEl.childNodes).trim() : '';
+
   // Single-row layout table without header cells (e.g. admonition/callout wrapper)
-  if (rows.length === 1 && !tableEl.querySelector('thead, th')) {
+  const hasHeader = rows.some((row) =>
+    Array.from(row.children).some((c) => c.tagName.toLowerCase() === 'th'),
+  );
+  if (rows.length === 1 && !hasHeader) {
     const cells = Array.from(rows[0].children).filter(
       (c) => c.tagName.toLowerCase() === 'td',
     ) as HTMLElement[];
@@ -89,14 +127,17 @@ function renderPlainTable(tableEl: HTMLElement, depth = 0): string {
   }
 
   const lines: string[] = [];
+  if (captionText) {
+    lines.push(captionText);
+  }
   rows.forEach((row, rowIdx) => {
     const cells = Array.from(row.children).filter(
       (c) => c.tagName.toLowerCase() === 'th' || c.tagName.toLowerCase() === 'td',
-    );
+    ) as HTMLElement[];
     if (cells.length === 0) return;
 
     const formatted = cells
-      .map((cell) => renderInlineNodes(cell.childNodes).replace(/\s+/g, ' ').trim())
+      .map((cell) => renderPlainTableCell(cell, depth))
       .join(' | ');
     lines.push(`| ${formatted} |`);
 
@@ -115,12 +156,26 @@ function renderPlainList(listEl: HTMLElement, depth = 0): string {
   ) as HTMLElement[];
 
   const indent = '  '.repeat(depth);
+  const contIndent = '  '.repeat(depth + 1);
   const lines: string[] = [];
 
   items.forEach((li, index) => {
     const marker = isOrdered ? `${index + 1}. ` : '- ';
     const inlineParts: string[] = [];
+    const extraParagraphs: string[] = [];
     const nestedBlocks: string[] = [];
+
+    const hasInlineContent = () => inlineParts.join('').trim().length > 0;
+
+    const pushParagraph = (text: string) => {
+      const cleaned = text.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return;
+      if (!hasInlineContent() && extraParagraphs.length === 0) {
+        inlineParts.push(cleaned);
+      } else {
+        extraParagraphs.push(cleaned);
+      }
+    };
 
     for (const child of Array.from(li.childNodes)) {
       if (child.nodeType === Node.ELEMENT_NODE) {
@@ -132,8 +187,26 @@ function renderPlainList(listEl: HTMLElement, depth = 0): string {
           continue;
         }
         if (childTag === 'p') {
-          const pText = renderInlineNodes(childEl.childNodes).trim();
-          if (pText) inlineParts.push(pText);
+          pushParagraph(renderInlineNodes(childEl.childNodes));
+          continue;
+        }
+        if (!INLINE_TAGS.has(childTag)) {
+          const directList = Array.from(childEl.children).find(
+            (c) => c.tagName.toLowerCase() === 'ul' || c.tagName.toLowerCase() === 'ol',
+          ) as HTMLElement | undefined;
+          if (directList && childEl.children.length === 1) {
+            const nested = renderPlainList(directList, depth + 1);
+            if (nested) nestedBlocks.push(nested);
+            continue;
+          }
+          const rendered = renderPlainBlock(childEl, depth + 1);
+          if (rendered) {
+            if (!hasInlineContent() && extraParagraphs.length === 0 && !rendered.includes('\n')) {
+              inlineParts.push(rendered);
+            } else {
+              nestedBlocks.push(rendered);
+            }
+          }
           continue;
         }
       }
@@ -144,6 +217,11 @@ function renderPlainList(listEl: HTMLElement, depth = 0): string {
     const firstLine = inlineParts.join('').replace(/\s+/g, ' ').trim();
     if (firstLine) {
       lines.push(`${indent}${marker}${firstLine}`);
+    } else if (extraParagraphs.length > 0 || nestedBlocks.length > 0) {
+      lines.push(`${indent}${marker}`);
+    }
+    for (const para of extraParagraphs) {
+      lines.push(`${contIndent}${para}`);
     }
     for (const nested of nestedBlocks) {
       lines.push(nested);
@@ -252,6 +330,12 @@ function renderPlainBlock(el: HTMLElement, depth = 0): string {
 
   if (tag === 'ul' || tag === 'ol') {
     return renderPlainList(el, depth);
+  }
+
+  if (tag === 'summary') {
+    const text = renderInlineNodes(el.childNodes).trim();
+    if (!text || text.toLowerCase() === 'details') return '';
+    return text;
   }
 
   if (tag === 'table') {

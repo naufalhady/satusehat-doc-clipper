@@ -114,19 +114,30 @@ export function extractPageOutline(): PageOutline {
     );
 
   const findLastUpdated = (root: HTMLElement): string | null => {
+    const parseDate = (raw: string): string | null => {
+      const match = cleanText(raw).match(
+        /(?:terakhir\s+(?:disunting|diperbarui|diubah)\s+pada|last\s+updated(?:\s+on)?)\s*:?\s*(.+)$/i,
+      );
+      return match?.[1]?.trim() || null;
+    };
+
+    const revAttr =
+      root.getAttribute('data-revision') ||
+      root.closest('[data-revision]')?.getAttribute('data-revision') ||
+      document.querySelector('[data-revision]')?.getAttribute('data-revision');
+    if (revAttr) {
+      const parsed = parseDate(revAttr);
+      if (parsed) return parsed;
+    }
+
     const candidates = Array.from(
       root.querySelectorAll<HTMLElement>('p, span, div, small, time'),
     ).slice(0, 20);
 
     for (const el of candidates) {
       if (el.children.length > 2) continue;
-      const text = cleanText(el.textContent || '');
-      const match = text.match(
-        /(?:terakhir\s+(?:disunting|diperbarui|diubah)\s+pada|last\s+updated(?:\s+on)?)\s*:?\s*(.+)$/i,
-      );
-      if (match?.[1]) {
-        return match[1].trim();
-      }
+      const parsed = parseDate(el.textContent || '');
+      if (parsed) return parsed;
     }
     return null;
   };

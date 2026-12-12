@@ -197,9 +197,15 @@ function renderInlineNodes(nodes: NodeListOf<ChildNode> | Node[]): string {
   return parts.join('');
 }
 
+function escapeMarkdownText(value: string): string {
+  // Prevent sequences like `<?>` (FHIR choice types e.g. born<?>) or `<tag>`
+  // from being parsed as raw HTML / XML processing instructions in Obsidian.
+  return normalizeInlineWhitespace(value).replace(/<(?=[?!/a-zA-Z])/g, '\\<');
+}
+
 function renderInlineNode(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) {
-    return normalizeInlineWhitespace(node.textContent || '');
+    return escapeMarkdownText(node.textContent || '');
   }
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return '';
@@ -250,12 +256,48 @@ function renderInlineNode(node: Node): string {
   return renderInlineNodes(el.childNodes);
 }
 
+function getDirectTableRows(tableEl: HTMLElement): HTMLTableRowElement[] {
+  const rows: HTMLTableRowElement[] = [];
+  for (const child of Array.from(tableEl.children)) {
+    const tag = child.tagName.toLowerCase();
+    if (tag === 'tr') {
+      rows.push(child as HTMLTableRowElement);
+    } else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      for (const grand of Array.from(child.children)) {
+        if (grand.tagName.toLowerCase() === 'tr') {
+          rows.push(grand as HTMLTableRowElement);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+function renderTableCellContent(cell: HTMLElement, depth: number): string {
+  const hasBlocks = Array.from(cell.children).some(
+    (c) => !INLINE_TAGS.has(c.tagName.toLowerCase()),
+  );
+  if (!hasBlocks) {
+    return escapeTableCell(renderInlineNodes(cell.childNodes));
+  }
+  const blockText = renderBlockNodes(cell.childNodes, depth).trim();
+  return escapeTableCell(blockText);
+}
+
 function renderTable(tableEl: HTMLElement, depth = 0): string {
-  const rows = Array.from(tableEl.querySelectorAll('tr'));
+  const rows = getDirectTableRows(tableEl);
   if (rows.length === 0) return '';
 
+  const captionEl = Array.from(tableEl.children).find(
+    (c) => c.tagName.toLowerCase() === 'caption',
+  ) as HTMLElement | undefined;
+  const captionText = captionEl ? renderInlineNodes(captionEl.childNodes).trim() : '';
+
   // Single-row layout table without header cells (e.g. admonition/callout wrapper)
-  if (rows.length === 1 && !tableEl.querySelector('thead, th')) {
+  const hasHeader = rows.some((row) =>
+    Array.from(row.children).some((c) => c.tagName.toLowerCase() === 'th'),
+  );
+  if (rows.length === 1 && !hasHeader) {
     const cells = Array.from(rows[0].children).filter(
       (c) => c.tagName.toLowerCase() === 'td',
     ) as HTMLElement[];
@@ -269,9 +311,9 @@ function renderTable(tableEl: HTMLElement, depth = 0): string {
   for (const row of rows) {
     const cells = Array.from(row.children).filter(
       (c) => c.tagName.toLowerCase() === 'th' || c.tagName.toLowerCase() === 'td',
-    );
+    ) as HTMLElement[];
     if (cells.length === 0) continue;
-    matrix.push(cells.map((cell) => escapeTableCell(renderInlineNodes(cell.childNodes))));
+    matrix.push(cells.map((cell) => renderTableCellContent(cell, depth)));
   }
 
   if (matrix.length === 0) return '';
@@ -293,7 +335,8 @@ function renderTable(tableEl: HTMLElement, depth = 0): string {
     ...body.map((r) => `| ${r.join(' | ')} |`),
   ];
 
-  return lines.join('\n');
+  const tableMd = lines.join('\n');
+  return captionText ? `**${captionText}**\n\n${tableMd}` : tableMd;
 }
 
 function renderList(listEl: HTMLElement, depth = 0): string {
@@ -303,12 +346,26 @@ function renderList(listEl: HTMLElement, depth = 0): string {
   ) as HTMLElement[];
 
   const indent = '  '.repeat(depth);
+  const contIndent = '  '.repeat(depth + 1);
   const lines: string[] = [];
 
   items.forEach((li, index) => {
     const marker = isOrdered ? `${index + 1}. ` : '- ';
     const inlineParts: string[] = [];
+    const extraParagraphs: string[] = [];
     const nestedBlocks: string[] = [];
+
+    const hasInlineContent = () => inlineParts.join('').trim().length > 0;
+
+    const pushParagraph = (text: string) => {
+      const cleaned = text.replace(/\s+/g, ' ').trim();
+      if (!cleaned) return;
+      if (!hasInlineContent() && extraParagraphs.length === 0) {
+        inlineParts.push(cleaned);
+      } else {
+        extraParagraphs.push(cleaned);
+      }
+    };
 
     for (const child of Array.from(li.childNodes)) {
       if (child.nodeType === Node.ELEMENT_NODE) {
@@ -325,8 +382,27 @@ function renderList(listEl: HTMLElement, depth = 0): string {
           continue;
         }
         if (childTag === 'p') {
-          const pText = renderInlineNodes(childEl.childNodes).trim();
-          if (pText) inlineParts.push(pText);
+          pushParagraph(renderInlineNodes(childEl.childNodes));
+          continue;
+        }
+        if (!INLINE_TAGS.has(childTag)) {
+          // Handle Antora wrappers like <div class="ulist"><ul>...</ul></div> or <div class="paragraph"><p>...</p></div>
+          const directList = Array.from(childEl.children).find(
+            (c) => c.tagName.toLowerCase() === 'ul' || c.tagName.toLowerCase() === 'ol',
+          ) as HTMLElement | undefined;
+          if (directList && childEl.children.length === 1) {
+            const nested = renderList(directList, depth + 1);
+            if (nested) nestedBlocks.push(nested);
+            continue;
+          }
+          const rendered = renderBlockNode(childEl, depth + 1);
+          if (rendered) {
+            if (!hasInlineContent() && extraParagraphs.length === 0 && !rendered.includes('\n')) {
+              inlineParts.push(rendered);
+            } else {
+              nestedBlocks.push(rendered);
+            }
+          }
           continue;
         }
       }
@@ -338,8 +414,12 @@ function renderList(listEl: HTMLElement, depth = 0): string {
     const firstLine = inlineParts.join('').replace(/\s+/g, ' ').trim();
     if (firstLine) {
       lines.push(`${indent}${marker}${firstLine}`);
-    } else if (nestedBlocks.length > 0) {
+    } else if (extraParagraphs.length > 0 || nestedBlocks.length > 0) {
       lines.push(`${indent}${marker}`);
+    }
+
+    for (const para of extraParagraphs) {
+      lines.push(`${contIndent}${para}`);
     }
 
     for (const nested of nestedBlocks) {
@@ -451,6 +531,12 @@ function renderBlockNode(el: HTMLElement, depth = 0): string {
 
   if (tag === 'ul' || tag === 'ol') {
     return renderList(el, depth);
+  }
+
+  if (tag === 'summary') {
+    const text = renderInlineNodes(el.childNodes).trim();
+    if (!text || text.toLowerCase() === 'details') return '';
+    return `**${text}**`;
   }
 
   if (tag === 'table') {

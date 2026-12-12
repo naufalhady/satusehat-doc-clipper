@@ -200,6 +200,60 @@ describe('Markdown converter (Obsidian & AI Agent)', () => {
       '--- Pemetaan Nilai FamilyMemberHistory (https://satusehat.kemkes.go.id/platform/docs/id/interoperability/rawat-inap-new/#_pemetaan_nilai_familymemberhistory) ---',
     );
   });
+
+  it('handles Antora multi-paragraph list items, nested div.ulist, details summary, and table captions', () => {
+    const antoraHtml = `
+      <details>
+        <summary class="title">Details</summary>
+        <div class="content">
+          <table>
+            <caption class="title">Tabel 1. Riwayat Perubahan</caption>
+            <thead><tr><th>Versi</th><th>Deskripsi</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>v1.0</td>
+                <td><div class="ulist"><ul><li><p>Item satu.</p></li><li><p>Item dua.</p></li></ul></div></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <ol>
+        <li>
+          <p>Baris utama.</p>
+          <p><strong>Contoh:</strong> Detail tambahan.</p>
+          <div class="ulist"><ul><li><p>Sub-item A</p></li></ul></div>
+        </li>
+      </ol>
+    `;
+
+    const md = htmlToMarkdown(antoraHtml);
+    expect(md).not.toContain('\nDetails\n');
+    expect(md).toContain('**Tabel 1. Riwayat Perubahan**');
+    expect(md).toContain('| v1.0 | - Item satu.<br>- Item dua. |');
+    expect(md).toContain('1. Baris utama.\n  **Contoh:** Detail tambahan.\n  - Sub-item A');
+
+    const txt = htmlToPlainText(antoraHtml);
+    expect(txt).toContain('Tabel 1. Riwayat Perubahan');
+    expect(txt).toContain('| v1.0 | - Item satu.; - Item dua. |');
+    expect(txt).toContain('1. Baris utama.\n  Contoh: Detail tambahan.\n  - Sub-item A');
+  });
+
+  it('escapes FHIR <?> choice-type tokens in prose/headings so Obsidian does not swallow following lines', () => {
+    const choiceHtml = `
+      <h2 id="familymemberhistory-born">
+        <a class="anchor" href="https://satusehat.kemkes.go.id/platform/docs/id/fhir/resources/family-member-history/#familymemberhistory-born"></a>FamilyMemberHistory.born&lt;?&gt;
+      </h2>
+      <p>Untuk <code>FamilyMemberHistory.born&lt;?&gt;</code> pilih salah satu tipe.</p>
+    `;
+
+    const md = htmlToMarkdown(choiceHtml);
+    expect(md).toContain(
+      '## [FamilyMemberHistory.born\\<?>](https://satusehat.kemkes.go.id/platform/docs/id/fhir/resources/family-member-history/#familymemberhistory-born)',
+    );
+    // Inside inline code, <?> must remain unescaped
+    expect(md).toContain('`FamilyMemberHistory.born<?>`');
+  });
 });
 
 describe('Plain Text converter (.txt)', () => {
